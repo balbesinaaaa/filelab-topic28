@@ -1,0 +1,441 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Проверка Markdown-ссылок</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 40px 20px;
+            font-family: Arial, sans-serif;
+            background: #f3f5f8;
+            color: #202735;
+        }
+
+        .container { max-width: 850px; margin: 0 auto; }
+        h1 { margin-bottom: 8px; }
+
+        .description {
+            color: #687386;
+            margin-bottom: 28px;
+        }
+
+        .panel {
+            background: white;
+            border: 1px solid #e0e5ec;
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 20px;
+        }
+
+        h2 { font-size: 20px; margin-top: 0; }
+
+        input[type="file"] {
+            display: block;
+            width: 100%;
+            padding: 18px;
+            border: 2px dashed #cbd3df;
+            border-radius: 8px;
+            background: #fafbfc;
+            margin: 18px 0;
+        }
+
+        button {
+            border: 0;
+            border-radius: 8px;
+            padding: 12px 20px;
+            background: #2563eb;
+            color: white;
+            font-size: 15px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            background: #9caac0;
+            cursor: not-allowed;
+        }
+
+        button:hover:not(:disabled) { background: #1d4ed8; }
+
+        #status {
+            margin-top: 18px;
+            font-weight: bold;
+            overflow-wrap: anywhere;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            margin: 20px 0;
+        }
+
+        .stat {
+            padding: 16px;
+            background: #f3f5f8;
+            border-radius: 8px;
+        }
+
+        .stat strong {
+            display: block;
+            font-size: 27px;
+            margin-bottom: 5px;
+        }
+
+        .stat span {
+            color: #687386;
+            font-size: 14px;
+        }
+
+        .error-item {
+            padding: 12px;
+            margin: 10px 0;
+            background: #fff3f2;
+            border-left: 4px solid #dc4444;
+            border-radius: 4px;
+        }
+
+        .error-item strong {
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        pre {
+            padding: 16px;
+            background: #172033;
+            color: #e2e8f0;
+            border-radius: 8px;
+            overflow-x: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-size: 13px;
+        }
+
+        .hidden { display: none; }
+
+        #downloadButton {
+            margin-top: 12px;
+            background: #16834a;
+        }
+
+        #downloadButton:hover { background: #116b3c; }
+
+        @media (max-width: 500px) {
+            body { padding: 20px 12px; }
+            .panel { padding: 17px; }
+            .stats { grid-template-columns: 1fr 1fr; }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container">
+        <h1>Проверка Markdown-ссылок</h1>
+
+        <p class="description">
+            Загрузите ZIP-архив с Markdown-документами,
+            чтобы проверить локальные ссылки и якоря.
+        </p>
+
+        <section class="panel">
+            <h2>Загрузка архива</h2>
+
+            <form id="uploadForm">
+                <input
+                    type="file"
+                    id="archive"
+                    accept=".zip,application/zip"
+                    required
+                >
+
+                <button type="submit" id="uploadButton">
+                    Загрузить и проверить
+                </button>
+            </form>
+
+            <p id="status" role="status">Ожидание загрузки архива</p>
+        </section>
+
+        <section id="resultSection" class="panel hidden">
+            <h2>Результаты проверки</h2>
+
+            <div class="stats">
+                <div class="stat">
+                    <strong id="filesCount">0</strong>
+                    <span>Файлов</span>
+                </div>
+
+                <div class="stat">
+                    <strong id="linksCount">0</strong>
+                    <span>Проверено ссылок</span>
+                </div>
+
+                <div class="stat">
+                    <strong id="validCount">0</strong>
+                    <span>Корректных ссылок</span>
+                </div>
+
+                <div class="stat">
+                    <strong id="errorsCount">0</strong>
+                    <span>Ошибок</span>
+                </div>
+            </div>
+
+            <h3>Найденные ошибки</h3>
+            <div id="errorsList"></div>
+
+            <h3>Полный JSON-отчёт</h3>
+            <pre id="report"></pre>
+
+            <button id="downloadButton" type="button">
+                Скачать JSON-отчёт
+            </button>
+        </section>
+    </main>
+
+    <script>
+        const uploadForm = document.getElementById("uploadForm");
+        const archiveInput = document.getElementById("archive");
+        const uploadButton = document.getElementById("uploadButton");
+        const statusElement = document.getElementById("status");
+        const resultSection = document.getElementById("resultSection");
+
+        const reportElement = document.getElementById("report");
+        const errorsList = document.getElementById("errorsList");
+        const downloadButton = document.getElementById("downloadButton");
+
+        let currentReport = null;
+
+        const sleep = milliseconds =>
+            new Promise(resolve => setTimeout(resolve, milliseconds));
+
+        function showStatus(message) {
+            statusElement.textContent = message;
+        }
+
+        async function requestJson(url, options = {}) {
+            let response;
+
+            try {
+                response = await fetch(url, options);
+            } catch (error) {
+                throw new Error(
+                    "Не удалось связаться с сервером. Проверьте, запущен ли Express."
+                );
+            }
+
+            const text = await response.text();
+
+            let data;
+
+            try {
+                data = text ? JSON.parse(text) : {};
+            } catch {
+                throw new Error(
+                    `Сервер вернул некорректный ответ (HTTP ${response.status}).`
+                );
+            }
+
+            if (!response.ok) {
+                const details =
+                    data.error?.message || data.details || data.error || "Причина не указана";
+
+                throw new Error(
+                    `Ошибка HTTP ${response.status}: ${details}`
+                );
+            }
+
+            return data;
+        }
+
+        async function waitForJob(id) {
+            const startTime = Date.now();
+            const timeout = 5 * 60 * 1000;
+            let connectionErrors = 0;
+
+            while (Date.now() - startTime < timeout) {
+                let job;
+
+                try {
+                    job = await requestJson(
+                        `/api/jobs/${encodeURIComponent(id)}`
+                    );
+
+                    connectionErrors = 0;
+                } catch (error) {
+                    connectionErrors++;
+
+                    if (connectionErrors >= 3) {
+                        throw new Error(
+                            `Не удаётся получить статус задания. ${error.message}`
+                        );
+                    }
+
+                    showStatus("Временная ошибка соединения. Повторяем запрос...");
+                    await sleep(2000);
+                    continue;
+                }
+
+                if (job.state === "succeeded") {
+                    return;
+                }
+
+                if (job.state === "failed") {
+                    throw new Error(
+                        `Архив не удалось обработать: ${
+                            job.error?.message || "Причина неизвестна"
+                        }`
+                    );
+                }
+
+                if (job.state !== "queued" && job.state !== "running") {
+                    throw new Error(
+                        `Неизвестный статус задания: ${job.state}`
+                    );
+                }
+
+                showStatus(
+                    job.state === "queued"
+                        ? "Задание ожидает обработки..."
+                        : "Архив обрабатывается..."
+                );
+
+                await sleep(1000);
+            }
+
+            throw new Error(
+                "Превышено время ожидания обработки (5 минут)."
+            );
+        }
+
+        function displayReport(report) {
+            if (!report.summary || !Array.isArray(report.errors)) {
+                throw new Error("Сервер вернул отчёт неизвестного формата.");
+            }
+
+            currentReport = report;
+
+            document.getElementById("filesCount").textContent =
+                report.summary.files;
+
+            document.getElementById("linksCount").textContent =
+                report.summary.checkedLinks;
+
+            document.getElementById("validCount").textContent =
+                report.summary.validLinks;
+
+            document.getElementById("errorsCount").textContent =
+                report.summary.errors;
+
+            errorsList.replaceChildren();
+
+            if (report.errors.length === 0) {
+                const message = document.createElement("p");
+                message.textContent = "Ошибок не обнаружено.";
+                errorsList.appendChild(message);
+            } else {
+                for (const error of report.errors) {
+                    const item = document.createElement("div");
+                    item.className = "error-item";
+
+                    const title = document.createElement("strong");
+                    title.textContent = error.code;
+
+                    const description = document.createElement("span");
+                    description.textContent =
+                        `${error.file}, строка ${error.line}: ${error.message}`;
+
+                    item.append(title, description);
+                    errorsList.appendChild(item);
+                }
+            }
+
+            reportElement.textContent =
+                JSON.stringify(report, null, 2);
+
+            resultSection.classList.remove("hidden");
+        }
+
+        uploadForm.addEventListener("submit", async event => {
+            event.preventDefault();
+
+            const file = archiveInput.files[0];
+
+            if (!file) {
+                showStatus("Выберите ZIP-архив.");
+                return;
+            }
+
+            if (!file.name.toLowerCase().endsWith(".zip")) {
+                showStatus("Можно загружать только ZIP-архивы.");
+                return;
+            }
+
+            if (file.size > 10 * 1024 * 1024) {
+                showStatus("Размер архива превышает 10 MiB.");
+                return;
+            }
+
+            uploadButton.disabled = true;
+            resultSection.classList.add("hidden");
+            currentReport = null;
+
+            showStatus("Загрузка архива...");
+
+            try {
+                const formData = new FormData();
+                formData.append("files", file);
+                formData.append("params", JSON.stringify({}));
+
+                const uploadData = await requestJson("/api/jobs", {
+                    method: "POST",
+                    body: formData
+                });
+
+                showStatus(
+                    `Архив загружен. ID задания: ${uploadData.id}`
+                );
+
+                await waitForJob(uploadData.id);
+
+                showStatus("Обработка завершена. Получение отчёта...");
+
+                const report = await requestJson(
+                    `/api/jobs/${encodeURIComponent(uploadData.id)}/results/links.json`
+                );
+
+                displayReport(report);
+                showStatus("Проверка успешно завершена.");
+
+            } catch (error) {
+                showStatus(`Ошибка: ${error.message}`);
+            } finally {
+                uploadButton.disabled = false;
+            }
+        });
+
+        downloadButton.addEventListener("click", () => {
+            if (!currentReport) return;
+
+            const blob = new Blob(
+                [JSON.stringify(currentReport, null, 2)],
+                { type: "application/json;charset=utf-8" }
+            );
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+
+            link.href = url;
+            link.download = "markdown-report.json";
+            link.click();
+
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+    </script>
+</body>
+</html>

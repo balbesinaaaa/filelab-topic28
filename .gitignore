@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Databases and runtime data
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+results/
+data/
+logs/
+*.log
+
+# Local backups
+*.before-fix-*
+*.bak
+*.tmp
+
+# Generated files
+coverage/
+.npm/
+
+# OS and editor files
+.DS_Store
+Thumbs.db

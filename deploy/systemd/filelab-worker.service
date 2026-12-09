@@ -1,0 +1,25 @@
+[Unit]
+Description=FileLab Topic 28 Worker
+After=network.target
+
+[Service]
+Type=simple
+User=filelab
+Group=filelab
+WorkingDirectory=/opt/filelab
+EnvironmentFile=/etc/filelab.env
+ExecStart=/usr/local/bin/node /opt/filelab/worker.mjs
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0027
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/filelab
+
+[Install]
+WantedBy=multi-user.target
