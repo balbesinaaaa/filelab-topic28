@@ -1,4 +1,3 @@
-
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
@@ -13,6 +12,102 @@ const md = new MarkdownIt({
     html: false,
     linkify: true,
     typographer: false
+});
+
+// --------------------------------------------------
+// Подсчёт переводов строки внутри inline-конструкций
+// --------------------------------------------------
+// markdown-it не создаёт softbreak там, где перевод строки
+// находится внутри code span, alt-текста картинки или адреса
+// и заголовка ссылки. Чтобы номера строк не сдвигались,
+// оборачиваем эти правила и сохраняем в токене число
+// поглощённых переводов строки (token.meta.newlines).
+
+function countNewlines(text) {
+    let count = 0;
+
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === '\n') {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+function tokenNewlines(token) {
+    if (token.type === 'softbreak' || token.type === 'hardbreak') {
+        return 1;
+    }
+
+    return token.meta?.newlines ?? 0;
+}
+
+function wrapInlineRule(name, afterRule) {
+    const entry = md.inline.ruler.__rules__.find(
+        rule => rule.name === name
+    );
+
+    if (!entry) {
+        return;
+    }
+
+    const original = entry.fn;
+
+    md.inline.ruler.at(name, (state, silent) => {
+        const start = state.pos;
+        const before = state.tokens.length;
+        const matched = original(state, silent);
+
+        if (matched && !silent) {
+            afterRule(state, start, before);
+        }
+
+        return matched;
+    });
+}
+
+// `код` и ![alt](src): весь перевод строки принадлежит самому токену.
+for (const [ruleName, tokenType] of [
+    ['backticks', 'code_inline'],
+    ['image', 'image']
+]) {
+    wrapInlineRule(ruleName, (state, start) => {
+        const token = state.tokens[state.tokens.length - 1];
+
+        if (token && token.type === tokenType) {
+            token.meta = {
+                ...token.meta,
+                newlines: countNewlines(
+                    state.src.slice(start, state.pos)
+                )
+            };
+        }
+    });
+}
+
+// [текст](адрес "заголовок"): переводы строки в тексте ссылки
+// уже учтены вложенными токенами, а те, что в адресе, заголовке
+// или справочной метке, записываем в link_close.
+wrapInlineRule('link', (state, start, before) => {
+    const close = state.tokens[state.tokens.length - 1];
+
+    if (!close || close.type !== 'link_close') {
+        return;
+    }
+
+    const total = countNewlines(state.src.slice(start, state.pos));
+
+    let inner = 0;
+
+    for (let i = before; i < state.tokens.length - 1; i++) {
+        inner += tokenNewlines(state.tokens[i]);
+    }
+
+    close.meta = {
+        ...close.meta,
+        newlines: Math.max(0, total - inner)
+    };
 });
 
 // Данные проекта.
@@ -519,12 +614,26 @@ function extractLinks(content) {
     const tokens = md.parse(content, {});
     const result = [];
 
+    // У inline-токенов внутри таблицы нет map: строку даёт
+    // ближайший предыдущий tr_open.
+    let rowLine = 1;
+
     for (const token of tokens) {
+        if (token.type === 'tr_open' && token.map) {
+            rowLine = token.map[0] + 1;
+        }
+
         if (token.type !== 'inline' || !token.children) {
             continue;
         }
 
         const children = token.children;
+
+        // token.map указывает на начало всего блока (абзаца),
+        // а ссылка может стоять на любой его строке. Поэтому
+        // прибавляем число переводов строки перед ссылкой.
+        const firstLine = token.map ? token.map[0] + 1 : rowLine;
+        let lineOffset = 0;
 
         for (let i = 0; i < children.length; i++) {
             const child = children[i];
@@ -537,12 +646,12 @@ function extractLinks(content) {
                     result.push({
                         text: getLinkText(children, i),
                         target,
-                        line: token.map ? token.map[0] + 1 : 1
+                        line: firstLine + lineOffset
                     });
                 }
-
-                continue;
             }
+
+            lineOffset += tokenNewlines(child);
         }
     }
 
