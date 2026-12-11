@@ -47,8 +47,12 @@ function formatJob(job) {
     const results = [];
 
     if (job.status === "failed") {
+        const isInterrupted =
+            typeof job.error === "string" &&
+            job.error.startsWith("interrupted:");
+
         error = {
-            code: "processing_failed",
+            code: isInterrupted ? "interrupted" : "processing_failed",
             message: job.error || "Обработка завершилась ошибкой"
         };
     }
